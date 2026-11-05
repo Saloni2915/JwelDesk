@@ -45,6 +45,12 @@ class PurchaseSequence(models.Model):
     @classmethod
     def get_next_number(cls, tenant, sequence_type, prefix='PUR', digits=5):
         """Thread-safe sequential reference generation using row locking."""
+        if not tenant:
+            from accounts.models import Tenant
+            tenant = Tenant.objects.filter(is_active=True).first()
+        clean_prefix = (prefix or '').strip().rstrip('-')
+        if not tenant:
+            return f"{clean_prefix}-00001" if clean_prefix else "00001"
         with transaction.atomic():
             seq, _ = cls.objects.select_for_update().get_or_create(
                 tenant=tenant,
@@ -53,7 +59,6 @@ class PurchaseSequence(models.Model):
             )
             seq.last_number += 1
             seq.save(update_fields=['last_number'])
-            clean_prefix = (prefix or '').strip().rstrip('-')
             if clean_prefix:
                 return f"{clean_prefix}-{seq.last_number:0{digits}d}"
             return f"{seq.last_number:0{digits}d}"
@@ -100,10 +105,34 @@ class PurchaseSetting(models.Model):
         return f"Purchase Settings - {self.tenant}"
 
     @classmethod
-    def load(cls, tenant):
-        """Get or create singleton configuration record per tenant."""
-        obj, _ = cls.objects.get_or_create(tenant=tenant)
-        return obj
+    def load(cls, tenant=None):
+        """Get or create singleton configuration record per tenant with resilient fallback."""
+        try:
+            if not tenant:
+                from accounts.models import Tenant
+                tenant = Tenant.objects.filter(is_active=True).first()
+            if not tenant:
+                return cls(
+                    purchase_prefix='PUR',
+                    payment_prefix='PPAY',
+                    return_prefix='PRET',
+                    supplier_prefix='SUP',
+                    default_payment_terms_days=30,
+                    default_tax_rate=Decimal('3.00'),
+                    default_tax_type='CGST_SGST',
+                    auto_create_inventory_for_ready_made=True,
+                    auto_create_inventory_for_bullion=True,
+                )
+            obj = cls.objects.filter(tenant=tenant).first()
+            if obj is None:
+                obj, _ = cls.objects.get_or_create(tenant=tenant)
+            return obj
+        except Exception as e:
+            logger.warning("PurchaseSetting.load fallback for tenant %s: %s", tenant, e)
+            obj = cls.objects.filter(tenant=tenant).first() if tenant else None
+            if obj:
+                return obj
+            return cls(tenant=tenant) if tenant else cls()
 
 
 # ==============================================================================

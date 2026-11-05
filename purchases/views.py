@@ -57,12 +57,46 @@ logger = logging.getLogger('purchases.views')
 # HELPER FUNCTIONS
 # ==============================================================================
 
-def get_tenant_branches(request):
+def get_active_tenant(request):
+    """
+    Resolve active tenant from request with safe fallback for platform superusers
+    and store administrators.
+    """
+    tenant = getattr(request, 'tenant', None)
+    if tenant:
+        return tenant
+    user = getattr(request, 'user', None)
+    if user and user.is_authenticated:
+        if user.is_superuser:
+            from accounts.models import Tenant
+            impersonated_id = request.session.get('impersonated_tenant_id') if hasattr(request, 'session') else None
+            if impersonated_id:
+                tenant = Tenant.objects.filter(pk=impersonated_id, is_active=True).first()
+            if not tenant and hasattr(user, 'owned_tenants'):
+                tenant = user.owned_tenants.filter(is_active=True).first()
+            if not tenant:
+                tenant = Tenant.objects.filter(is_active=True).first()
+            if tenant:
+                request.tenant = tenant
+                return tenant
+        else:
+            if hasattr(user, 'owned_tenants'):
+                tenant = user.owned_tenants.filter(is_active=True).first()
+            if not tenant and hasattr(user, 'employee_profile'):
+                tenant = getattr(user.employee_profile, 'tenant', None)
+            if tenant:
+                request.tenant = tenant
+                return tenant
+    return None
+
+
+def get_tenant_branches(request, tenant=None):
     """Return branches accessible to the current user."""
     if hasattr(request, 'allowed_branches') and request.allowed_branches:
         return request.allowed_branches
-    if request.tenant:
-        return Branch.objects.filter(tenant=request.tenant, is_active=True)
+    t = tenant or get_active_tenant(request)
+    if t:
+        return Branch.objects.filter(tenant=t, is_active=True)
     return Branch.objects.none()
 
 
@@ -105,7 +139,7 @@ def dashboard_view(request):
 @login_required
 def purchase_list_view(request):
     """Filterable, paginated register of all purchase invoices."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     invoices = PurchaseInvoice.objects.filter(tenant=tenant).select_related('supplier', 'branch').order_by('-purchase_date', '-id')
 
     invoices = apply_branch_filter(invoices, request)
@@ -171,7 +205,7 @@ def purchase_create_view(request):
     New Purchase Invoice creation view supporting multiple jewellery items,
     live calculations, and optional immediate confirmation.
     """
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     settings_obj = PurchaseSetting.load(tenant=tenant)
 
     if request.method == 'POST':
@@ -332,7 +366,7 @@ def purchase_create_view(request):
 @login_required
 def purchase_detail_view(request, pk):
     """Detailed inspection view for a purchase invoice."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     invoice = get_object_or_404(
         PurchaseInvoice.objects.select_related('supplier', 'branch', 'created_by', 'confirmed_by'),
         pk=pk,
@@ -354,7 +388,7 @@ def purchase_detail_view(request, pk):
 @login_required
 def purchase_edit_view(request, pk):
     """Edit draft purchase invoice before confirmation."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     invoice = get_object_or_404(PurchaseInvoice, pk=pk, tenant=tenant)
 
     if invoice.status != 'DRAFT':
@@ -499,7 +533,7 @@ def purchase_edit_view(request, pk):
 @require_POST
 def purchase_confirm_view(request, pk):
     """Confirm a draft purchase invoice and trigger inventory synchronization."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     invoice = get_object_or_404(PurchaseInvoice, pk=pk, tenant=tenant)
     try:
         confirm_purchase_invoice(invoice.pk, user=request.user)
@@ -513,7 +547,7 @@ def purchase_confirm_view(request, pk):
 @require_POST
 def purchase_cancel_view(request, pk):
     """Cancel a purchase invoice with audit note."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     invoice = get_object_or_404(PurchaseInvoice, pk=pk, tenant=tenant)
     reason = request.POST.get('reason', 'Cancelled by user').strip()
     try:
@@ -527,7 +561,7 @@ def purchase_cancel_view(request, pk):
 @login_required
 def purchase_voucher_view(request, pk):
     """Printable Purchase Voucher / Inward Receipt."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     invoice = get_object_or_404(PurchaseInvoice.objects.select_related('supplier', 'branch', 'created_by'), pk=pk, tenant=tenant)
     items = invoice.items.select_related('category').all()
     company = CompanySettings.load(tenant=tenant)
@@ -547,7 +581,7 @@ def purchase_voucher_view(request, pk):
 @login_required
 def supplier_list_view(request):
     """Supplier master directory with balance summary and search."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     suppliers = Supplier.objects.filter(tenant=tenant).order_by('name')
 
     q = (request.GET.get('q') or '').strip()
@@ -593,7 +627,7 @@ def supplier_list_view(request):
 @login_required
 def supplier_create_view(request):
     """Register a new supplier / party."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     if request.method == 'POST':
         form = SupplierForm(request.POST)
         if form.is_valid():
@@ -611,7 +645,7 @@ def supplier_create_view(request):
 @login_required
 def supplier_edit_view(request, pk):
     """Edit supplier details."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     supplier = get_object_or_404(Supplier, pk=pk, tenant=tenant)
     if request.method == 'POST':
         form = SupplierForm(request.POST, instance=supplier)
@@ -628,7 +662,7 @@ def supplier_edit_view(request, pk):
 @login_required
 def supplier_detail_view(request, pk):
     """Comprehensive supplier profile, outstanding summary, and recent activity."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     supplier = get_object_or_404(Supplier, pk=pk, tenant=tenant)
 
     recent_invoices = supplier.purchases.order_by('-purchase_date')[:6]
@@ -647,7 +681,7 @@ def supplier_detail_view(request, pk):
 @login_required
 def supplier_ledger_view(request, pk):
     """Full statement of account / party ledger for a supplier."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     supplier = get_object_or_404(Supplier, pk=pk, tenant=tenant)
 
     entries = supplier.ledger_entries.order_by('entry_date', 'id')
@@ -683,7 +717,7 @@ def supplier_ledger_view(request, pk):
 @login_required
 def payment_list_view(request):
     """Register of outward supplier payments."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     payments = SupplierPayment.objects.filter(tenant=tenant).select_related('supplier', 'purchase_invoice', 'created_by').order_by('-payment_date', '-id')
     payments = apply_branch_filter(payments, request)
 
@@ -716,7 +750,7 @@ def payment_list_view(request):
 @login_required
 def payment_create_view(request):
     """Record an outward payment voucher to a supplier."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     supplier_id = request.GET.get('supplier')
     invoice_id = request.GET.get('invoice')
 
@@ -762,7 +796,7 @@ def payment_create_view(request):
 @login_required
 def payment_receipt_view(request, pk):
     """Printable Payment Voucher."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     payment = get_object_or_404(SupplierPayment.objects.select_related('supplier', 'purchase_invoice', 'created_by'), pk=pk, tenant=tenant)
     company = CompanySettings.load(tenant=tenant)
 
@@ -777,7 +811,7 @@ def payment_receipt_view(request, pk):
 @require_POST
 def payment_cancel_view(request, pk):
     """Auditable payment cancellation."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     payment = get_object_or_404(SupplierPayment, pk=pk, tenant=tenant)
     reason = request.POST.get('reason', 'Payment cancelled').strip()
     try:
@@ -795,7 +829,7 @@ def payment_cancel_view(request, pk):
 @login_required
 def return_list_view(request):
     """Register of all purchase returns / debit notes."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     returns = PurchaseReturn.objects.filter(tenant=tenant).select_related('supplier', 'original_invoice', 'created_by').order_by('-return_date', '-id')
     returns = apply_branch_filter(returns, request)
 
@@ -820,7 +854,7 @@ def return_list_view(request):
 @login_required
 def return_create_view(request, invoice_id):
     """Form to return specific items from a confirmed purchase invoice."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     invoice = get_object_or_404(PurchaseInvoice, pk=invoice_id, tenant=tenant)
 
     if invoice.status not in ['CONFIRMED', 'PARTIALLY_PAID', 'PAID']:
@@ -882,7 +916,7 @@ def return_create_view(request, invoice_id):
 @login_required
 def return_detail_view(request, pk):
     """Printable Purchase Return / Debit Note voucher."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     purchase_return = get_object_or_404(
         PurchaseReturn.objects.select_related('supplier', 'original_invoice', 'created_by'),
         pk=pk,
@@ -917,7 +951,7 @@ def reports_view(request):
     7. payments: Outward Payments Register
     8. tax: GST Input Credit Breakdown (CGST, SGST, IGST)
     """
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     report_type = request.GET.get('report', 'register')
     date_from = request.GET.get('from', '')
     date_to = request.GET.get('to', '')
@@ -1010,7 +1044,7 @@ def reports_view(request):
 @login_required
 def reports_export_csv_view(request):
     """Export selected purchase report as CSV attachment."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     report_type = request.GET.get('report', 'register')
     date_from = request.GET.get('from', '')
     date_to = request.GET.get('to', '')
@@ -1083,7 +1117,7 @@ def reports_export_csv_view(request):
 @login_required
 def settings_view(request):
     """Store-level configuration parameters for the purchase module."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     setting_obj = PurchaseSetting.load(tenant=tenant)
 
     if request.method == 'POST':
@@ -1106,7 +1140,7 @@ def settings_view(request):
 @require_GET
 def api_supplier_details(request, pk):
     """Return JSON details of a supplier for dynamic form updates."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     supplier = get_object_or_404(Supplier, pk=pk, tenant=tenant)
     pending_invoices = list(supplier.purchases.filter(
         status__in=['CONFIRMED', 'PARTIALLY_PAID'],
@@ -1131,7 +1165,7 @@ def api_supplier_details(request, pk):
 @require_GET
 def api_current_metal_rates(request):
     """Return today's gold and silver rates for auto-filling item rates."""
-    tenant = request.tenant
+    tenant = get_active_tenant(request)
     today = timezone.localdate()
     rates = MetalRate.objects.filter(tenant=tenant, date=today)
     data = {}

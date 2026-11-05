@@ -99,6 +99,10 @@ class PurchaseInvoiceForm(forms.ModelForm):
             self.fields['supplier'].queryset = Supplier.objects.filter(tenant=tenant, is_active=True).order_by('name')
             from team.models import Branch
             self.fields['branch'].queryset = Branch.objects.filter(tenant=tenant, is_active=True).order_by('name')
+        else:
+            self.fields['supplier'].queryset = Supplier.objects.none()
+            from team.models import Branch
+            self.fields['branch'].queryset = Branch.objects.none()
 
 
 class PurchaseItemForm(forms.ModelForm):
@@ -144,6 +148,8 @@ class PurchaseItemForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         if tenant:
             self.fields['category'].queryset = Category.objects.filter(tenant=tenant).order_by('name')
+        else:
+            self.fields['category'].queryset = Category.objects.none()
 
 
 class SupplierPaymentForm(forms.ModelForm):
@@ -177,6 +183,9 @@ class SupplierPaymentForm(forms.ModelForm):
                 qs = qs.filter(supplier_id=supplier_id)
             self.fields['purchase_invoice'].queryset = qs.order_by('-purchase_date')
             self.fields['purchase_invoice'].required = False
+        else:
+            self.fields['supplier'].queryset = Supplier.objects.none()
+            self.fields['purchase_invoice'].queryset = PurchaseInvoice.objects.none()
 
 
 class PurchaseSettingForm(forms.ModelForm):

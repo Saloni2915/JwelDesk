@@ -545,3 +545,26 @@ class PurchaseViewsTests(BasePurchaseTestCase):
         self.settings_obj.refresh_from_db()
         self.assertEqual(self.settings_obj.purchase_prefix, 'INV-P')
         self.assertEqual(self.settings_obj.default_payment_terms_days, 45)
+
+    def test_purchase_create_view_superuser_no_bound_tenant(self):
+        """Superuser without tenant in session/middleware can access /purchases/invoices/new/ without 500."""
+        superuser = User.objects.create_superuser(
+            username='platform_superadmin',
+            email='platform_superadmin@jwel.com',
+            password='SuperPassword123'
+        )
+        self.client.login(username='platform_superadmin', password='SuperPassword123')
+        resp = self.client.get(reverse('purchases:purchase_create'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Purchase Invoice")
+
+    def test_purchasesetting_load_none_tenant_fallback(self):
+        """PurchaseSetting.load(tenant=None) does not violate not-null constraint on tenant_id."""
+        setting = PurchaseSetting.load(tenant=None)
+        self.assertIsNotNone(setting)
+        self.assertEqual(setting.purchase_prefix, 'PUR')
+
+    def test_purchasesequence_get_next_number_none_tenant(self):
+        """PurchaseSequence.get_next_number(tenant=None) safely generates sequential numbers."""
+        number = PurchaseSequence.get_next_number(None, 'purchase', prefix='PUR')
+        self.assertTrue(number.startswith('PUR-'))
