@@ -1222,34 +1222,6 @@
 
                                 {% endif %}
 
-                                {% if 'sub_girvi_active' not in hidden_menus %}
-
-                                <li class="nav-item" data-submenu-key="sub_girvi_active">
-
-                                    <a class="nav-link" href="{% url 'girvi:loan_list' %}?status=active">
-
-                                        <i class="bi bi-clock-history"></i> {% if is_hindi %}सक्रिय गिरवी{% else %}Active Loans{% endif %}
-
-                                    </a>
-
-                                </li>
-
-                                {% endif %}
-
-                                {% if 'sub_girvi_overdue' not in hidden_menus %}
-
-                                <li class="nav-item" data-submenu-key="sub_girvi_overdue">
-
-                                    <a class="nav-link" href="{% url 'girvi:loan_list' %}?status=overdue">
-
-                                        <i class="bi bi-exclamation-triangle-fill text-danger"></i> {% if is_hindi %}अतिदेय गिरवी (Overdue){% else %}Overdue Loans{% endif %}
-
-                                    </a>
-
-                                </li>
-
-                                {% endif %}
-
                                 {% if user.is_superuser or user.is_staff or user_perms.girvi.can_edit or not user.employee_profile %}
 
                                 {% if 'sub_girvi_settings' not in hidden_menus %}
