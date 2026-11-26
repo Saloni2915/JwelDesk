@@ -96,6 +96,10 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
+# Session persistence: 30 days active session, refreshed on every interaction
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 30  # 30 days
+SESSION_SAVE_EVERY_REQUEST = True
+
 # Silenced system checks
 SILENCED_SYSTEM_CHECKS = [
     'mail.E001',

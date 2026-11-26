@@ -27,6 +27,12 @@ urlpatterns = [
     path('old-gold/<int:pk>/', views.old_gold_detail, name='old_gold_detail'),
     path('old-gold/<int:pk>/cancel/', views.old_gold_cancel, name='old_gold_cancel'),
     path('old-gold/api/rate/', views.old_gold_rate_api, name='old_gold_rate_api'),
+
+    # Convenience aliases for old-gold under sales/
+    path('sales/old-gold/', views.old_gold_list),
+    path('sales/old-gold/exchange/', views.old_gold_exchange_create),
+    path('sales/old-gold/buyback/', views.old_gold_buyback_create),
+    path('sales/old-gold/api/rate/', views.old_gold_rate_api, name='old_gold_rate_api_alias'),
 ]
 
 
